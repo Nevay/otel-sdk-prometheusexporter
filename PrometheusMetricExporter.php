@@ -43,6 +43,7 @@ use Revolt\EventLoop;
 use Traversable;
 use WeakReference;
 use function extension_loaded;
+use function in_array;
 use function iterator_to_array;
 
 /**
@@ -111,6 +112,9 @@ final class PrometheusMetricExporter implements MetricExporter, MetricReaderAwar
     }
 
     public function handleRequest(Request $request): Response {
+        if (!in_array($request->getMethod(), ['GET', 'HEAD'], true)) {
+            return new Response(HttpStatus::METHOD_NOT_ALLOWED, ['Allow' => 'GET, HEAD']);
+        }
         if ($this->closed || !$metricReader = $this->metricReader?->get()) {
             return new Response(HttpStatus::SERVICE_UNAVAILABLE);
         }
