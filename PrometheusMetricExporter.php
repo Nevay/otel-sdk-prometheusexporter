@@ -175,6 +175,13 @@ final class PrometheusMetricExporter implements MetricExporter, MetricReaderAwar
             }
         }
 
+        $response = new Response();
+        $response->setHeader('Content-Type', $accept->getNormalizedValue());
+        if ($acceptEncoding->getType() !== 'identity') {
+            $response->setHeader('Content-Encoding', $acceptEncoding->getNormalizedValue());
+        }
+        $response->setHeader('Vary', 'Accept, Accept-Encoding');
+
         $writer = new PrometheusWriter(
             suffixesEnabled: match ($this->translationStrategy) {
                 TranslationStrategy::UnderscoreEscapingWithSuffixes,
@@ -218,12 +225,6 @@ final class PrometheusMetricExporter implements MetricExporter, MetricReaderAwar
             } catch (ClosedException) {}
         }, $writer, $sink, $metrics);
 
-        $response = new Response();
-        $response->setHeader('Content-Type', $accept->getNormalizedValue());
-        if ($acceptEncoding->getType() !== 'identity') {
-            $response->setHeader('Content-Encoding', $acceptEncoding->getNormalizedValue());
-        }
-        $response->setHeader('Vary', 'Accept, Accept-Encoding');
         $response->setBody($pipe->getSource());
 
         return $response;

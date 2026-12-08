@@ -71,8 +71,13 @@ final class PrometheusWriter {
         $resourceLabels = [];
         $constantLabels = [];
         $metricFamilies = [];
+        $targetInfoWritten = false;
         $unitResolver = new CachedUnitResolver($this->unitResolver);
         foreach ($batch as $metric) {
+            if ($metric->data->dataPoints === []) {
+                continue;
+            }
+
             $type = match (true) {
                 default => null,
                 $metric->data instanceof Gauge,
@@ -86,6 +91,10 @@ final class PrometheusWriter {
 
             if ($type === null) {
                 continue;
+            }
+
+            if ($this->targetInfoEnabled && !$targetInfoWritten) {
+                $targetInfoWritten = $this->writeTargetInfo($stream, $metric->resource);
             }
 
             $typeSuffix = $this->format->typeSuffix($type);
@@ -124,10 +133,6 @@ final class PrometheusWriter {
             $resourceId = spl_object_id($metric->resource);
             $scopeId = spl_object_id($metric->descriptor->instrumentationScope);
 
-            if ($this->targetInfoEnabled && !isset($resourceLabels[$resourceId])) {
-                $this->writeTargetInfo($stream, $metric->resource);
-            }
-
             $resourceLabels[$resourceId] ??= $this->computeConstantLabels($this->constantResourceLabels($metric->resource));
             $constantLabels[$resourceId][$scopeId] ??= $this->computeConstantLabels($this->constantScopeLabel($metric->descriptor->instrumentationScope), $resourceLabels[$resourceId]);
         }
@@ -153,9 +158,12 @@ final class PrometheusWriter {
         $stream->write("# EOF\n");
     }
 
-    private function writeTargetInfo(WritableStream $stream, Resource $resource): void {
+    /**
+     * @return bool whether the target info family was written
+     */
+    private function writeTargetInfo(WritableStream $stream, Resource $resource): bool {
         if (!$resource->attributes->count()) {
-            return;
+            return false;
         }
 
         if ($this->format->supportsTargetInfo()) {
@@ -165,6 +173,8 @@ final class PrometheusWriter {
         }
         $this->writeLabels($stream, $resource->attributes, $this->jobAttributes($resource));
         $stream->write("} 1\n");
+
+        return true;
     }
 
     /**
