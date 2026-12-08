@@ -9,9 +9,17 @@ use Nevay\OTelSDK\Metrics\Data\Exemplar;
 interface ExpositionFormat {
 
     /**
+     * Select the exemplar to attach to a single sample.
+     *
+     * For samples that cover a value range (histogram buckets) the span of that sample is given, so
+     * that the selection is restricted to the exemplars whose value lies inside it; every other
+     * sample is selected unbounded.
+     *
      * @param iterable<Exemplar> $exemplars
+     * @param float|null $lowerBound exclusive lower bound of the sample's value range, `null` if unbounded
+     * @param float|null $upperBound inclusive upper bound of the sample's value range, `null` if unbounded
      */
-    public function selectExemplar(iterable $exemplars): ?Exemplar;
+    public function selectExemplar(iterable $exemplars, ?float $lowerBound = null, ?float $upperBound = null): ?Exemplar;
 
     public function formatTimestamp(int $timestamp): string;
 

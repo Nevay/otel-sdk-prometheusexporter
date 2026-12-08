@@ -98,7 +98,7 @@ final class PrometheusWriter {
             $unit = $metric->descriptor->unit !== null
                 ? $unitResolver->resolve($metric->descriptor->unit)
                 : null;
-            if ($this->suffixesEnabled && $unit !== null && (!str_ends_with($name, $unit) || ($name[~strlen($unit)] ?? '') !== '_')) {
+            if ($this->suffixesEnabled && $unit !== null && !self::hasUnitSuffix($name, null, $unit)) {
                 $name .= '_';
                 $name .= $unit;
             }
@@ -135,7 +135,7 @@ final class PrometheusWriter {
         ksort($metricFamilies);
 
         foreach ($metricFamilies as $metricFamily) {
-            $this->writeHeader($stream, $metricFamily->name, $metricFamily->unit, $metricFamily->description, $metricFamily->type);
+            $this->writeHeader($stream, $metricFamily->name, $metricFamily->unit, $metricFamily->description, $metricFamily->type, $metricFamily->typeSuffix);
 
             foreach ($metricFamily->metrics as $metric) {
                 $resourceId = spl_object_id($metric->resource);
@@ -183,7 +183,7 @@ final class PrometheusWriter {
         foreach ($metric->data->dataPoints as $dataPoint) {
             $this->writeValue($stream, $name, '_total', $typeSuffix, $dataPoint->value, $dataPoint->timestamp, $dataPoint, [], $constantLabels, $this->format->selectExemplar($dataPoint->exemplars));
             if ($this->format->supportsCreated()) {
-                $this->writeValue($stream, $name, '_created', $typeSuffix, $dataPoint->startTimestamp / 1e6, $dataPoint->timestamp, $dataPoint, [], $constantLabels);
+                $this->writeValue($stream, $name, '_created', $typeSuffix, $this->format->formatTimestamp($dataPoint->startTimestamp), $dataPoint->timestamp, $dataPoint, [], $constantLabels);
             }
         }
     }
@@ -194,12 +194,15 @@ final class PrometheusWriter {
     private function writePrometheusHistogram(WritableStream $stream, string $name, ?string $typeSuffix, Metric $metric, MetricLabels $constantLabels): void {
         foreach ($metric->data->dataPoints as $dataPoint) {
             $runningCount = 0;
-            $exemplar = null;
+            $lowerBound = null;
             for ($i = 0; $i < count($dataPoint->bucketCounts); $i++) {
                 $runningCount += $dataPoint->bucketCounts[$i];
-                $exemplar = $this->format->selectExemplar($dataPoint->exemplars) ?? $exemplar;
                 $upperBound = $dataPoint->explicitBounds[$i] ?? +INF;
+
+                // A bucket only carries an exemplar that fell into that very bucket, and at most one.
+                $exemplar = $this->format->selectExemplar($dataPoint->exemplars, $lowerBound, (float) $upperBound);
                 $this->writeValue($stream, $name, '_bucket', $typeSuffix, $runningCount, $dataPoint->timestamp, $dataPoint, ['le' => $upperBound], $constantLabels, $exemplar);
+                $lowerBound = (float) $upperBound;
             }
             if ($dataPoint->sum !== null) {
                 $this->writeValue($stream, $name, '_sum', $typeSuffix, $dataPoint->sum, $dataPoint->timestamp, $dataPoint, [], $constantLabels);
@@ -207,19 +210,25 @@ final class PrometheusWriter {
             assert($runningCount === $dataPoint->count);
             $this->writeValue($stream, $name, '_count', $typeSuffix, $dataPoint->count, $dataPoint->timestamp, $dataPoint, [], $constantLabels);
             if ($this->format->supportsCreated()) {
-                $this->writeValue($stream, $name, '_created', $typeSuffix, $dataPoint->startTimestamp / 1e6, $dataPoint->timestamp, $dataPoint, [], $constantLabels);
+                $this->writeValue($stream, $name, '_created', $typeSuffix, $this->format->formatTimestamp($dataPoint->startTimestamp), $dataPoint->timestamp, $dataPoint, [], $constantLabels);
             }
         }
     }
 
-    private function writeHeader(WritableStream $stream, string $name, ?string $unit, ?string $description, PrometheusType $type): void {
+    private function writeHeader(WritableStream $stream, string $name, ?string $unit, ?string $description, PrometheusType $type, ?string $typeSuffix): void {
+        // OpenMetrics 1.0.0, "Text format -> MetricFamily -> MetricFamily metadata": "If a unit is
+        // specified it MUST be provided in a UNIT metadata line. In addition, an underscore and the
+        // unit MUST be the suffix of the MetricFamily name", and `# TYPE foo counter` plus
+        // `# UNIT foo seconds` is the spec's example of an invalid family.
+        $unitSuffix = $unit !== null && self::hasUnitSuffix($name, $typeSuffix, $unit);
+
         if (self::isLegacyMetricName($name)) {
             $stream->write('# TYPE ');
             $this->writeString($stream, $name);
             $stream->write(' ');
             $this->writeString($stream, $type->value);
             $stream->write("\n");
-            if ($unit !== null) {
+            if ($unitSuffix) {
                 $stream->write('# UNIT ');
                 $this->writeString($stream, $name);
                 $stream->write(' ');
@@ -239,7 +248,7 @@ final class PrometheusWriter {
             $stream->write('" ');
             $this->writeString($stream, $type->value);
             $stream->write("\n");
-            if ($unit !== null) {
+            if ($unitSuffix) {
                 $stream->write('# UNIT "');
                 $this->writeQuoted($stream, $name);
                 $stream->write('" ');
@@ -256,7 +265,25 @@ final class PrometheusWriter {
         }
     }
 
-    private function writeValue(WritableStream $stream, string $name, string $suffix, ?string $typeSuffix, float|int $value, int $timestamp, DataPoint $dataPoint, array $additionalAttributes, MetricLabels $constantLabels, ?Exemplar $exemplar = null): void {
+    /**
+     * Whether the unit is written to the family name as `_` + unit, which is the condition both the
+     * name builder above and a `# UNIT` metadata line depend on. The type suffix is appended after the
+     * unit, so it is not part of that suffix; OpenMetrics itself notes that a unit "might make it an
+     * infix in the text format".
+     */
+    private static function hasUnitSuffix(string $name, ?string $typeSuffix, string $unit): bool {
+        if ($typeSuffix !== null && str_ends_with($name, $typeSuffix)) {
+            $name = substr($name, 0, -strlen($typeSuffix));
+        }
+
+        return str_ends_with($name, $unit) && ($name[~strlen($unit)] ?? '') === '_';
+    }
+
+    /**
+     * @param float|int|string $value sample value, or a number already rendered by the exposition
+     *        format, which is how a `_created` sample keeps its exact per-format scale
+     */
+    private function writeValue(WritableStream $stream, string $name, string $suffix, ?string $typeSuffix, float|int|string $value, int $timestamp, DataPoint $dataPoint, array $additionalAttributes, MetricLabels $constantLabels, ?Exemplar $exemplar = null): void {
         if (self::isLegacyMetricName($name)) {
             $this->writeString($stream, $name);
             if ($suffix !== $typeSuffix) {
@@ -281,7 +308,9 @@ final class PrometheusWriter {
             $stream->write('}');
         }
         $stream->write(' ');
-        $this->writeNumber($stream, $value);
+        is_string($value)
+            ? $this->writeString($stream, $value)
+            : $this->writeNumber($stream, $value);
         if ($this->timestampsEnabled) {
             $stream->write(' ');
             $this->writeString($stream, $this->format->formatTimestamp($timestamp));

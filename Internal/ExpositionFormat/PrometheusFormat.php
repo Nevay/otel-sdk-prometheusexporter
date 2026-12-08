@@ -11,7 +11,7 @@ use function number_format;
  */
 final class PrometheusFormat implements ExpositionFormat {
 
-    public function selectExemplar(iterable $exemplars): ?Exemplar {
+    public function selectExemplar(iterable $exemplars, ?float $lowerBound = null, ?float $upperBound = null): ?Exemplar {
         return null;
     }
 
