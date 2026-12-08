@@ -16,9 +16,12 @@ final class OpenMetricsFormat implements ExpositionFormat {
     private const NANOSECONDS_PER_SECOND = 1_000_000_000;
 
     /**
-     * OpenMetrics 1.0.0, "Metric types -> Histogram": "Each bucket covers the values less and or
+     * OpenMetrics 1.0.0, Data Model -> Metric Types -> Histogram: "Each bucket covers the values less and or
      * equal to it, and the value of the exemplar MUST be within this range. Exemplars SHOULD be put
      * into the bucket with the highest value. A bucket MUST NOT have more than one exemplar."
+     * https://prometheus.io/docs/specs/om/open_metrics_spec/#data-model -> #metric-types -> #histogram
+     * (the identically named Text format -> Metric types -> Histogram sections, #metric-types-1 and
+     * #histogram-1, do not contain this sentence).
      *
      * So each bucket is served from its own span `(lowerBound, upperBound]`, the newest exemplar in
      * that span wins, and a bucket whose span contains no exemplar gets none. Outside of a bucket
@@ -43,13 +46,16 @@ final class OpenMetricsFormat implements ExpositionFormat {
     }
 
     /**
-     * OpenMetrics 1.0.0, "Data Model -> Data Types -> Timestamps": "Timestamps MUST be Unix Epoch in
+     * OpenMetrics 1.0.0, Data Model -> Data Types -> Timestamps: "Timestamps MUST be Unix Epoch in
      * seconds. Negative timestamps MAY be used.", rendered as an ABNF `realnumber`.
+     * https://prometheus.io/docs/specs/om/open_metrics_spec/#data-model -> #data-types -> #timestamps
      *
      * The SDK's clock unit is nanoseconds, so the whole seconds and the exact nanosecond remainder are
-     * derived with integer arithmetic: the spec warns that "Timestamps SHOULD NOT use exponential float
+     * derived with integer arithmetic. The warning that "Timestamps SHOULD NOT use exponential float
      * rendering for timestamps if nanosecond precision is needed as rendering of a float64 does not have
-     * sufficient precision, e.g. 1604676851.123456789."
+     * sufficient precision, e.g. 1604676851.123456789." is not part of that section: it is under Text
+     * format -> Timestamps, https://prometheus.io/docs/specs/om/open_metrics_spec/#text-format ->
+     * #timestamps-1.
      */
     public function formatTimestamp(int $timestamp): string {
         $seconds = intdiv($timestamp, self::NANOSECONDS_PER_SECOND);

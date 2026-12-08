@@ -43,20 +43,20 @@ final class UcumUnitResolver implements UnitResolver {
         'Bq' => ['becquerel', 'becquerels'],
         'Gy' => ['gray', 'grays'],
         'Sv' => ['sievert', 'sieverts'],
+        '%' => ['percent', 'percent'],
 
         # https://unitsofmeasure.org/ucum#section-Prefixes-and-Units-Used-in-Information-Technology
         'bit' => ['bit', 'bits'],
         'By' => ['byte', 'bytes'],
         'Bd' => ['baud', 'bauds'],
 
-        # https://unitsofmeasure.org/ucum#iso1000
+        # https://unitsofmeasure.org/ucum#iso1000 (table anchor: "Table 5: Other units from ISO 1000, ISO 2955, and some from ANSI X3.50")
         'min' => ['minute', 'minutes'],
         'h' => ['hour', 'hours'],
         'd' => ['day', 'days'],
         'wk' => ['week', 'weeks'],
         'mo' => ['month', 'months'],
         'y' => ['year', 'years'],
-        '%' => ['percent', 'percent'],
     ];
 
     private const PREFIXES = [
