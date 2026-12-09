@@ -14,6 +14,7 @@ use Amp\Http\Server\HttpServer;
 use Amp\Http\Server\Request;
 use Amp\Http\Server\RequestHandler;
 use Amp\Http\Server\Response;
+use Amp\Pipeline\DisposedException;
 use Amp\TimeoutCancellation;
 use Closure;
 use InvalidArgumentException;
@@ -218,14 +219,24 @@ final class PrometheusMetricExporter implements MetricExporter, MetricReaderAwar
             'identity' => $sink,
         }, 1024);
 
+        $source = $pipe->getSource();
+
         EventLoop::queue(static function(PrometheusWriter $writer, WritableStream $sink, array $metrics): void {
             try {
                 $writer->write($sink, $metrics);
                 $sink->end();
-            } catch (ClosedException) {}
+            } catch (ClosedException | DisposedException) {
+                // The response was disposed with the body unwritten: the client went away.
+            }
         }, $writer, $sink, $metrics);
 
-        $response->setBody($pipe->getSource());
+        $response->setBody($source);
+
+        // Disposing the body releases the pipe, which is what fails a writer parked on a client
+        // that stopped reading; closing the sink instead would leave that write waiting.
+        $response->onDispose(static function() use ($source): void {
+            $source->close();
+        });
 
         return $response;
     }
