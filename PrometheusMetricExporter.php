@@ -48,7 +48,7 @@ use function in_array;
 use function iterator_to_array;
 
 /**
- * @see https://opentelemetry.io/docs/specs/otel/metrics/sdk_exporters/prometheus/
+ * @see https://github.com/open-telemetry/opentelemetry-specification/blob/v1.63.0/specification/metrics/sdk_exporters/prometheus.md
  */
 final class PrometheusMetricExporter implements MetricExporter, MetricReaderAware, RequestHandler {
 
