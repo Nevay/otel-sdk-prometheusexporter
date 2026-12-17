@@ -6,9 +6,12 @@ use Amp\ByteStream\WritableStream;
 use Amp\DeferredFuture;
 use Amp\ForbidCloning;
 use Amp\ForbidSerialization;
-use function strlen;
+use function mb_strlen;
 
 /**
+ * Accumulates the length of everything written to it. The length is counted in characters rather
+ * than bytes: the OpenMetrics exemplar label limit is expressed in characters.
+ *
  * @internal
  */
 final class LengthStream implements WritableStream {
@@ -29,7 +32,7 @@ final class LengthStream implements WritableStream {
             throw new ClosedException('The stream has already been closed');
         }
 
-        $this->length += strlen($bytes);
+        $this->length += mb_strlen($bytes, 'UTF-8');
     }
 
     public function end(): void {

@@ -29,17 +29,20 @@ use function array_multisort;
 use function assert;
 use function base64_encode;
 use function count;
+use function explode;
 use function gettype;
 use function is_finite;
-use function is_float;
 use function is_string;
 use function ksort;
 use function mb_check_encoding;
 use function preg_match;
 use function spl_object_id;
+use function sprintf;
 use function str_ends_with;
+use function str_repeat;
+use function str_replace;
+use function str_starts_with;
 use function strcmp;
-use function strcspn;
 use function strlen;
 use function strtr;
 use function substr;
@@ -350,13 +353,25 @@ final class PrometheusWriter {
                 $labels['trace_id'] = $exemplar->spanContext->getTraceId();
                 $labels['span_id'] = $exemplar->spanContext->getSpanId();
             }
+            $attributes = $exemplar->attributes->toArray();
+            if ($exemplar->spanContext !== null) {
+                $filtered = [];
+                foreach ($attributes as $key => $value) {
+                    if (!in_array($this->escapingScheme->escapeName($key), ['trace_id', 'span_id'], true)) {
+                        $filtered[$key] = $value;
+                    }
+                }
+
+                $attributes = $filtered;
+            }
+
             $buffer = new LengthStream();
-            $this->writeLabels($buffer, $labels, $exemplar->attributes);
+            $this->writeLabels($buffer, $labels, $attributes);
             $buffer->end();
 
             $stream->write(' # {');
             $buffer->length() <= 128
-                ? $this->writeLabels($stream, $labels, $exemplar->attributes)
+                ? $this->writeLabels($stream, $labels, $attributes)
                 : $this->writeLabels($stream, $labels);
             $stream->write('} ');
             $this->writeNumber($stream, $exemplar->value);
@@ -498,11 +513,42 @@ final class PrometheusWriter {
             return;
         }
 
-        $v = (string) $value;
-        $stream->write($v);
-        if (is_float($value) && strcspn($v, '.e') === strlen($v)) {
-            $stream->write('.0');
+        $stream->write(self::renderNumber($value));
+    }
+
+    /** Canonical OpenMetrics number: the shortest round-trip digits, in fixed or scientific notation. */
+    private static function renderNumber(float|int $value): string {
+        if (is_int($value)) {
+            return (string) $value;
         }
+
+        $sign = str_starts_with((string) $value, '-') ? '-' : '';
+
+        $magnitude = abs($value);
+        for ($precision = 1; $precision <= 17; $precision++) {
+            $scientific = sprintf('%.*E', $precision - 1, $magnitude);
+            if ((float) $scientific === $magnitude) {
+                break;
+            }
+        }
+
+        [$mantissa, $exponent] = explode('E', $scientific);
+        $digits = str_replace('.', '', $mantissa);
+        $exponent = (int) $exponent;
+
+        if ($exponent < -4 || $exponent > 5) {
+            $mantissa = strlen($digits) === 1 ? $digits : $digits[0] . '.' . substr($digits, 1);
+
+            return $sign . $mantissa . 'e' . sprintf('%+03d', $exponent);
+        }
+
+        $point = $exponent + 1;
+
+        return $sign . match (true) {
+            $point <= 0 => '0.' . str_repeat('0', -$point) . $digits,
+            $point >= strlen($digits) => $digits . str_repeat('0', $point - strlen($digits)) . '.0',
+            default => substr($digits, 0, $point) . '.' . substr($digits, $point),
+        };
     }
 
     private static function writeString(WritableStream $stream, string $value): void {
