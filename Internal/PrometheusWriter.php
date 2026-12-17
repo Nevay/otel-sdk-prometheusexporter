@@ -5,8 +5,10 @@ use Amp\ByteStream\WritableStream;
 use Closure;
 use Nevay\OTelSDK\Common\InstrumentationScope;
 use Nevay\OTelSDK\Common\Resource;
+use Nevay\OTelSDK\Metrics\Data\Data;
 use Nevay\OTelSDK\Metrics\Data\DataPoint;
 use Nevay\OTelSDK\Metrics\Data\Exemplar;
+use Nevay\OTelSDK\Metrics\Data\ExponentialHistogram;
 use Nevay\OTelSDK\Metrics\Data\Gauge;
 use Nevay\OTelSDK\Metrics\Data\Histogram;
 use Nevay\OTelSDK\Metrics\Data\Metric;
@@ -90,6 +92,7 @@ final class PrometheusWriter {
             };
 
             if ($type === null) {
+                $this->logger->warning('Dropping prometheus metric {name} from scope {scope} with unsupported aggregation {aggregation}', ['name' => $metric->descriptor->name, 'scope' => $metric->descriptor->instrumentationScope->name, 'aggregation' => self::aggregationName($metric->data)]);
                 continue;
             }
 
@@ -287,6 +290,22 @@ final class PrometheusWriter {
         }
 
         return str_ends_with($name, $unit) && ($name[~strlen($unit)] ?? '') === '_';
+    }
+
+    private static function aggregationName(Data $data): string {
+        $name = match (true) {
+            $data instanceof ExponentialHistogram => 'ExponentialHistogram',
+            $data instanceof Histogram => 'Histogram',
+            $data instanceof Sum => 'Sum',
+            $data instanceof Gauge => 'LastValue',
+        };
+
+        if (($data instanceof Sum || $data instanceof Histogram || $data instanceof ExponentialHistogram)
+            && $data->temporality === Temporality::Delta) {
+            $name .= ' (delta)';
+        }
+
+        return $name;
     }
 
     /**
